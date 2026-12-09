@@ -177,9 +177,12 @@ def overlay_image(background, foreground, px, py):
 
     if fg_roi.shape[2] == 4:
         alpha = fg_roi[:, :, 3:4] / 255.0
-        bg_roi[:] = (alpha * fg_roi[:, :, :3] + (1.0 - alpha) * bg_roi).astype(np.uint8)
+        blended_bgr = (alpha * fg_roi[:, :, :3] + (1.0 - alpha) * bg_roi[:, :, :3]).astype(np.uint8)
+        bg_roi[:, :, :3] = blended_bgr
+        if bg_roi.shape[2] == 4:
+            bg_roi[:, :, 3] = np.maximum(bg_roi[:, :, 3], fg_roi[:, :, 3])
     else:
-        bg_roi[:] = fg_roi[:, :, :3]
+        bg_roi[:, :, :3] = fg_roi[:, :, :3]
 
     return background
 
@@ -350,6 +353,10 @@ def main():
 
     hands = mp_hands.Hands(model_complexity=0, min_detection_confidence=0.5, max_num_hands=2)
     pose = mp_pose.Pose(model_complexity=0, min_detection_confidence=0.5)
+    face_detection = mp.solutions.face_detection.FaceDetection(
+        model_selection=0,
+        min_detection_confidence=0.5
+    )
 
     cat_sprites_normal = SpriteSheetManager("cat_sprites.png", CAT_SPRITE_DICT, cols=6, rows=6)
     cat_sprites_xmas = SpriteSheetManager("cat_sprite_XMAS.png", CAT_SPRITE_DICT, cols=6, rows=6)
@@ -427,8 +434,9 @@ def main():
         now = time.time()
         rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
 
-        pose_res = pose.process(rgb)
+        pose.process(rgb)
         hand_res = hands.process(rgb)
+        face_res = face_detection.process(rgb)
 
         pinch_hands = {}
         detected_hands = []
@@ -458,49 +466,28 @@ def main():
                 if is_pinched:
                     pinch_hands[idx] = idx_tip
 
-        # Шапки на людей: без нахилу, трохи нижче по вертикалі, масштаб за глибиною
-        primary_head_x = None
-        if is_xmas_mode and hat_slices and pose_res.pose_landmarks:
-            lm = pose_res.pose_landmarks.landmark
-            nose = lm[mp_pose.PoseLandmark.NOSE]
-            l_ear = lm[mp_pose.PoseLandmark.LEFT_EAR]
-            r_ear = lm[mp_pose.PoseLandmark.RIGHT_EAR]
-            l_sh = lm[mp_pose.PoseLandmark.LEFT_SHOULDER]
-            r_sh = lm[mp_pose.PoseLandmark.RIGHT_SHOULDER]
+        if is_xmas_mode and hat_slices and face_res.detections:
+            for i, detection in enumerate(face_res.detections):
+                bbox = detection.location_data.relative_bounding_box
+                fx = int(bbox.xmin * w)
+                fy = int(bbox.ymin * h)
+                fw = int(bbox.width * w)
+                fh = int(bbox.height * h)
 
-            if nose.visibility > 0.45:
-                nx, ny = int(nose.x * w), int(nose.y * h)
-                primary_head_x = nx
-                scales = []
-                if l_ear.visibility > 0.3 and r_ear.visibility > 0.3:
-                    ear_dist = math.hypot((l_ear.x - r_ear.x) * w, (l_ear.y - r_ear.y) * h)
-                    if ear_dist > 8:
-                        scales.append(ear_dist * 1.9)
-                if l_sh.visibility > 0.3 and r_sh.visibility > 0.3:
-                    sh_y = ((l_sh.y + r_sh.y) * 0.5) * h
-                    head_to_sh = abs(sh_y - ny)
-                    if head_to_sh > 15:
-                        scales.append(head_to_sh * 1.15)
+                if fw < 20 or fh < 20:
+                    continue
 
-                hat_w = int(np.clip(np.mean(scales) if scales else 120, 48, 340))
-                hat_img = resize_sprite(hat_slices[0], hat_w)
+                hat_w = int(np.clip(fw * 1.15, 45, 340))
+                chosen_hat = hat_slices[i % len(hat_slices)]
+                hat_img = resize_sprite(chosen_hat, hat_w)
                 hh, hw = hat_img.shape[:2]
-                overlay_image(frame, hat_img, nx - hw // 2, ny - hh + int(hat_w * 0.04))
 
-        if is_xmas_mode and len(hat_slices) >= 3 and detected_hands:
-            far_hands = [
-                hand for hand in detected_hands
-                if primary_head_x is None or abs(hand["x"] - primary_head_x) > 180
-            ]
-            if far_hands:
-                second_hand = max(far_hands, key=lambda item: -item["y"])
-                hat2_w = int(np.clip((h - second_hand["y"]) * 0.24, 52, 220))
-                hat2_img = resize_sprite(hat_slices[2], hat2_w)
-                h2h, h2w = hat2_img.shape[:2]
-                overlay_image(frame, hat2_img, second_hand["x"] - h2w // 2, second_hand["y"] - h2h - 5)
+                face_center_x = fx + fw // 2
+                hat_x = face_center_x - hw // 2
+                hat_y = fy - int(hh * 0.75)
+                overlay_image(frame, hat_img, hat_x, hat_y)
 
         portal_pts = None
-
         if len(detected_hands) == 2:
             h1, h2 = sorted(detected_hands, key=lambda item: item["x"])
             hand_dist = math.hypot(h1["index"][0] - h2["index"][0], h1["index"][1] - h2["index"][1])
@@ -566,8 +553,6 @@ def main():
             prev_hand_x = primary_x
 
         bx1, by1, bx2, by2 = can_box_rect
-
-        # Діставання їжі/пряничка з банки доступне і в нормальному режимі, і в режимі фотобудки
         if not holding_treat:
             for h_idx, p_pos in pinch_hands.items():
                 if bx1 <= p_pos[0] <= bx2 and by1 <= p_pos[1] <= by2:
@@ -575,6 +560,11 @@ def main():
                     treat_hand_idx = h_idx
                     can_state = "CAN_OPEN"
                     can_anim_start = now
+                    break
+                elif active_treat and math.hypot(p_pos[0] - active_treat["x"], p_pos[1] - active_treat["y"]) < 55:
+                    holding_treat = True
+                    treat_hand_idx = h_idx
+                    active_treat = None
                     break
 
         if can_state == "CAN_OPEN" and now - can_anim_start > 3.0:
@@ -599,7 +589,7 @@ def main():
                     if abs(drop_x - p.x) < p.width // 2:
                         drop_y = p.y - 15
                         break
-                active_treat = {"x": drop_x, "y": drop_y, "type": "PLATFORM", "facing": "FISH_HORIZ_RIGHT"}
+                active_treat = {"x": drop_x, "y": drop_y, "type": "PLATFORM", "facing": drag_direction}
                 holding_treat = False
                 treat_pos = None
 
@@ -669,7 +659,7 @@ def main():
                     velocity_y = -13.0
                     is_jump_charging = False
 
-            if active_treat and math.hypot(cat_x - active_treat["x"], cat_y - active_treat["y"]) < 50:
+            if active_treat and math.hypot(cat_x - active_treat["x"], cat_y - active_treat["y"]) < 55:
                 active_treat = None
                 is_eating = True
                 heart_anim_start = now
@@ -692,18 +682,35 @@ def main():
             for v in ventilators:
                 v.draw(frame)
 
-        # Банка та витягнутий смаколик (у Xmas-режимі замість рибки — пряничок того ж масштабу)
         can_sprite_name = can_state if can_state == "CAN_CLOSED" else "CAN_OPEN"
         can_img = food_sprites.get_frame(can_sprite_name, target_width=250)
         frame = overlay_image(frame, can_img, bx1, by1)
 
-        def get_treat_sprite(target_w=300):
+        def get_treat_sprite(target_width=300):
             if is_xmas_mode:
-                spr = resize_sprite(gingerbread_sprite, int(target_w * 0.55))
-                if drag_direction == "FISH_DRAG_LEFT" or active_treat and active_treat.get("facing") == "FISH_DRAG_LEFT":
-                    spr = cv2.flip(spr, 1)
-                return spr
-            return food_sprites.get_frame(drag_direction, target_width=target_w)
+                gb_w = max(24, int(target_width * 0.38))
+                gb_spr = resize_sprite(gingerbread_sprite, gb_w)
+                if drag_direction == "FISH_DRAG_LEFT" or (active_treat and active_treat.get("facing") == "FISH_DRAG_LEFT"):
+                    gb_spr = cv2.flip(gb_spr, 1)
+
+                if hat_slices:
+                    hat_idx = 2 if len(hat_slices) >= 3 else 0
+                    hat_w = max(18, int(gb_w * 0.65))
+                    hat_spr = resize_sprite(hat_slices[hat_idx], hat_w)
+                    gh, gw = gb_spr.shape[:2]
+                    hh, hw = hat_spr.shape[:2]
+                    canvas_h = gh + hh
+                    canvas_w = max(gw, hw)
+                    combined = np.zeros((canvas_h, canvas_w, 4), dtype=np.uint8)
+                    gb_x = (canvas_w - gw) // 2
+                    gb_y = hh
+                    overlay_image(combined, gb_spr, gb_x, gb_y)
+                    hat_x = gb_x + (gw - hw) // 2
+                    hat_y = max(0, gb_y - int(hh * 0.78))
+                    overlay_image(combined, hat_spr, hat_x, hat_y)
+                    return combined
+                return gb_spr
+            return food_sprites.get_frame(drag_direction, target_width=target_width)
 
         if holding_treat and treat_pos:
             treat_img = get_treat_sprite(target_width=300)
@@ -752,7 +759,6 @@ def main():
             draw_xmas_decor(frame, now)
             for flake in snowflakes:
                 flake.update_and_draw(frame, snowflake_frames, now)
-            cv2.putText(frame, "XMAS MODE [C]", (35, 78), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (80, 230, 120), 2, cv2.LINE_AA)
 
         curr_filter = FILTERS[filter_idx]
         if portal_pts is not None and not is_photo_booth_mode:
@@ -772,10 +778,12 @@ def main():
                 frame = cv2.addWeighted(overlay, curr_filter["alpha"], frame, 1.0 - curr_filter["alpha"], 0)
 
             cv2.rectangle(frame, (15, 15), (w - 15, h - 15), curr_filter["border"], 5)
-            cv2.putText(frame, f"FILTER [{filter_idx + 1}/{len(FILTERS)}]: {curr_filter['name'].upper()}", (35, 108 if is_xmas_mode else 50),
+            cv2.putText(frame, f"FILTER [{filter_idx + 1}/{len(FILTERS)}]: {curr_filter['name'].upper()}", (35, 75 if is_xmas_mode else 50),
                         cv2.FONT_HERSHEY_SIMPLEX, 0.7, curr_filter["border"], 2, cv2.LINE_AA)
-            cv2.putText(frame, "Trigger: Hold 2 OK Signs for 2s OR Press 'P' | Filters: 1-8 | Ctrl+P: Screen Snap", (35, h - 35),
-                        cv2.FONT_HERSHEY_SIMPLEX, 0.58, (255, 255, 255), 1, cv2.LINE_AA)
+
+            if not is_photo_session_active:
+                cv2.putText(frame, "Pinch treat to feed cat | Hold 2 OK signs to snap", (35, h - 35),
+                            cv2.FONT_HERSHEY_SIMPLEX, 0.6, (255, 255, 255), 1, cv2.LINE_AA)
 
             if portal_pts is not None:
                 cv2.polylines(frame, [portal_pts], isClosed=True, color=(0, 255, 255), thickness=3)
@@ -805,6 +813,9 @@ def main():
 
             if now < photo_taken_flash_until:
                 frame = np.full_like(frame, 255)
+        elif not is_photo_session_active:
+            cv2.putText(frame, "Pinch to grab treat or cat | Two-finger pinch to open booth", (35, h - 35),
+                        cv2.FONT_HERSHEY_SIMPLEX, 0.6, (255, 255, 255), 1, cv2.LINE_AA)
 
         if now < preview_until and preview_strip_img is not None:
             ph, pw = preview_strip_img.shape[:2]
@@ -839,7 +850,7 @@ def main():
             chosen = (key - ord('1')) % len(FILTERS)
             filter_idx = chosen
             print(f"[Filter] Selected #{chosen + 1}: {FILTERS[filter_idx]['name']}")
-        elif key == 16:  # Ctrl + P -> знімок того, що зараз на екрані
+        elif key == 16:
             save_discrete_photo(frame)
         elif key in (ord('p'), ord('P')):
             if is_photo_booth_mode and not is_photo_session_active and now > preview_until:
@@ -848,6 +859,9 @@ def main():
                 current_photo_index = 0
                 countdown_start_time = now
 
+    face_detection.close()
+    hands.close()
+    pose.close()
     cap.release()
     cv2.destroyAllWindows()
 
