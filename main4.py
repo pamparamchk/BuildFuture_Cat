@@ -153,18 +153,10 @@ def load_hat_slices(filename="hats.png", parts=4):
     return slices
 
 
-def resize_sprite(frame, target_width, angle_deg=0.0):
+def resize_sprite(frame, target_width):
     h, w = frame.shape[:2]
     scale = target_width / float(max(1, w))
-    resized = cv2.resize(frame, (max(1, int(w * scale)), max(1, int(h * scale))), interpolation=cv2.INTER_AREA)
-    if abs(angle_deg) > 0.5:
-        rh, rw = resized.shape[:2]
-        pad = int(max(rh, rw) * 0.35)
-        padded = cv2.copyMakeBorder(resized, pad, pad, pad, pad, cv2.BORDER_CONSTANT, value=(0, 0, 0, 0))
-        ph, pw = padded.shape[:2]
-        mat = cv2.getRotationMatrix2D((pw / 2.0, ph / 2.0), angle_deg, 1.0)
-        resized = cv2.warpAffine(padded, mat, (pw, ph), flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT, borderValue=(0, 0, 0, 0))
-    return resized
+    return cv2.resize(frame, (max(1, int(w * scale)), max(1, int(h * scale))), interpolation=cv2.INTER_AREA)
 
 
 def overlay_image(background, foreground, px, py):
@@ -283,13 +275,13 @@ def is_ok_sign(pts):
     return touching and middle_open and ring_open and pinky_open
 
 
-def save_discrete_photo(frame):
+def save_discrete_photo(screen_frame):
     today_str = datetime.date.today().strftime("%Y-%m-%d")
     output_dir = os.path.join("photo_strips", today_str)
     os.makedirs(output_dir, exist_ok=True)
     filename = os.path.join(output_dir, f"bts_{int(time.time() * 1000)}.png")
-    cv2.imwrite(filename, frame)
-    print(f"[Discrete Photo] Saved single photo: {filename}")
+    cv2.imwrite(filename, screen_frame)
+    print(f"[Discrete Photo] Saved screen capture: {filename}")
 
 
 def create_photo_strip(captured_frames, is_xmas_mode=False):
@@ -359,7 +351,8 @@ def main():
     hands = mp_hands.Hands(model_complexity=0, min_detection_confidence=0.5, max_num_hands=2)
     pose = mp_pose.Pose(model_complexity=0, min_detection_confidence=0.5)
 
-    cat_sprites = SpriteSheetManager("cat_sprites.png", CAT_SPRITE_DICT, cols=6, rows=6)
+    cat_sprites_normal = SpriteSheetManager("cat_sprites.png", CAT_SPRITE_DICT, cols=6, rows=6)
+    cat_sprites_xmas = SpriteSheetManager("cat_sprite_XMAS.png", CAT_SPRITE_DICT, cols=6, rows=6)
     food_sprites = SpriteSheetManager("Cat_food.png", FOOD_SPRITE_DICT, cols=3, rows=3)
     snowflake_frames = load_snowflake_frames("snowflakes.png", cols=6, rows=6)
     hat_slices = load_hat_slices("hats.png", parts=4)
@@ -367,9 +360,6 @@ def main():
 
     snowflakes = [SnowflakeParticle(SCREEN_W, SCREEN_H, i) for i in range(35)]
     is_xmas_mode = False
-    gingerbread_pos = [1135.0, 550.0]
-    holding_gingerbread = False
-    gingerbread_hand_idx = None
 
     ground_y = 650.0
     CEILING_Y = 80.0
@@ -433,7 +423,6 @@ def main():
             continue
 
         frame = cv2.flip(frame, 1)
-        clean_frame = frame.copy()
         h, w, _ = frame.shape
         now = time.time()
         rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
@@ -469,6 +458,7 @@ def main():
                 if is_pinched:
                     pinch_hands[idx] = idx_tip
 
+        # Шапки на людей: без нахилу, трохи нижче по вертикалі, масштаб за глибиною
         primary_head_x = None
         if is_xmas_mode and hat_slices and pose_res.pose_landmarks:
             lm = pose_res.pose_landmarks.landmark
@@ -493,14 +483,9 @@ def main():
                         scales.append(head_to_sh * 1.15)
 
                 hat_w = int(np.clip(np.mean(scales) if scales else 120, 48, 340))
-                angle_deg = 0.0
-                if l_ear.visibility > 0.3 and r_ear.visibility > 0.3:
-                    raw_deg = math.degrees(math.atan2((r_ear.y - l_ear.y) * h, (r_ear.x - l_ear.x) * w))
-                    angle_deg = float(np.clip(raw_deg, -25.0, 25.0))
-
-                hat_img = resize_sprite(hat_slices[0], hat_w, angle_deg=angle_deg)
+                hat_img = resize_sprite(hat_slices[0], hat_w)
                 hh, hw = hat_img.shape[:2]
-                overlay_image(frame, hat_img, nx - hw // 2, ny - hh - int(hat_w * 0.16))
+                overlay_image(frame, hat_img, nx - hw // 2, ny - hh + int(hat_w * 0.04))
 
         if is_xmas_mode and len(hat_slices) >= 3 and detected_hands:
             far_hands = [
@@ -512,7 +497,7 @@ def main():
                 hat2_w = int(np.clip((h - second_hand["y"]) * 0.24, 52, 220))
                 hat2_img = resize_sprite(hat_slices[2], hat2_w)
                 h2h, h2w = hat2_img.shape[:2]
-                overlay_image(frame, hat2_img, second_hand["x"] - h2w // 2, second_hand["y"] - h2h - 25)
+                overlay_image(frame, hat2_img, second_hand["x"] - h2w // 2, second_hand["y"] - h2h - 5)
 
         portal_pts = None
 
@@ -582,65 +567,41 @@ def main():
 
         bx1, by1, bx2, by2 = can_box_rect
 
-        if not is_photo_booth_mode:
-            if is_xmas_mode:
-                if not holding_gingerbread:
-                    for h_idx, p_pos in pinch_hands.items():
-                        if math.hypot(p_pos[0] - gingerbread_pos[0], p_pos[1] - gingerbread_pos[1]) < 55:
-                            holding_gingerbread = True
-                            gingerbread_hand_idx = h_idx
-                            active_treat = {"x": gingerbread_pos[0], "y": gingerbread_pos[1], "type": "XMAS", "facing": "FISH_HORIZ_RIGHT"}
-                            break
-                else:
-                    if gingerbread_hand_idx in pinch_hands:
-                        gx, gy = float(pinch_hands[gingerbread_hand_idx][0]), float(pinch_hands[gingerbread_hand_idx][1])
-                        gingerbread_pos = [gx, gy]
-                        active_treat = {"x": gx, "y": gy, "type": "XMAS", "facing": "FISH_HORIZ_RIGHT"}
+        # Діставання їжі/пряничка з банки доступне і в нормальному режимі, і в режимі фотобудки
+        if not holding_treat:
+            for h_idx, p_pos in pinch_hands.items():
+                if bx1 <= p_pos[0] <= bx2 and by1 <= p_pos[1] <= by2:
+                    holding_treat = True
+                    treat_hand_idx = h_idx
+                    can_state = "CAN_OPEN"
+                    can_anim_start = now
+                    break
+
+        if can_state == "CAN_OPEN" and now - can_anim_start > 3.0:
+            can_state = "CAN_CLOSED"
+
+        if holding_treat:
+            if treat_hand_idx in pinch_hands:
+                treat_pos = pinch_hands[treat_hand_idx]
+                if last_treat_pos:
+                    dx = treat_pos[0] - last_treat_pos[0]
+                    if dx < -4:
+                        drag_direction = "FISH_DRAG_LEFT"
+                    elif dx > 4:
+                        drag_direction = "FISH_DRAG_RIGHT"
                     else:
-                        drop_y = min(ground_y - 15, gingerbread_pos[1])
-                        for p in platforms:
-                            if abs(gingerbread_pos[0] - p.x) < p.width // 2:
-                                drop_y = p.y - 15
-                                break
-                        gingerbread_pos[1] = drop_y
-                        active_treat = {"x": gingerbread_pos[0], "y": drop_y, "type": "XMAS", "facing": "FISH_HORIZ_RIGHT"}
-                        holding_gingerbread = False
-                        gingerbread_hand_idx = None
+                        drag_direction = "FISH_VERTICAL"
+                last_treat_pos = treat_pos
             else:
-                if not holding_treat:
-                    for h_idx, p_pos in pinch_hands.items():
-                        if bx1 <= p_pos[0] <= bx2 and by1 <= p_pos[1] <= by2:
-                            holding_treat = True
-                            treat_hand_idx = h_idx
-                            can_state = "CAN_OPEN"
-                            can_anim_start = now
-                            break
-
-                if can_state == "CAN_OPEN" and now - can_anim_start > 3.0:
-                    can_state = "CAN_CLOSED"
-
-                if holding_treat:
-                    if treat_hand_idx in pinch_hands:
-                        treat_pos = pinch_hands[treat_hand_idx]
-                        if last_treat_pos:
-                            dx = treat_pos[0] - last_treat_pos[0]
-                            if dx < -4:
-                                drag_direction = "FISH_DRAG_LEFT"
-                            elif dx > 4:
-                                drag_direction = "FISH_DRAG_RIGHT"
-                            else:
-                                drag_direction = "FISH_VERTICAL"
-                        last_treat_pos = treat_pos
-                    else:
-                        drop_x = treat_pos[0] if treat_pos else 640
-                        drop_y = ground_y - 15
-                        for p in platforms:
-                            if abs(drop_x - p.x) < p.width // 2:
-                                drop_y = p.y - 15
-                                break
-                        active_treat = {"x": drop_x, "y": drop_y, "type": "PLATFORM", "facing": "FISH_HORIZ_RIGHT"}
-                        holding_treat = False
-                        treat_pos = None
+                drop_x = treat_pos[0] if treat_pos else 640
+                drop_y = ground_y - 15
+                for p in platforms:
+                    if abs(drop_x - p.x) < p.width // 2:
+                        drop_y = p.y - 15
+                        break
+                active_treat = {"x": drop_x, "y": drop_y, "type": "PLATFORM", "facing": "FISH_HORIZ_RIGHT"}
+                holding_treat = False
+                treat_pos = None
 
         for p_pos in pinch_hands.values():
             if math.hypot(p_pos[0] - cat_x, p_pos[1] - cat_y) < 60:
@@ -709,10 +670,6 @@ def main():
                     is_jump_charging = False
 
             if active_treat and math.hypot(cat_x - active_treat["x"], cat_y - active_treat["y"]) < 50:
-                if active_treat.get("type") == "XMAS":
-                    holding_gingerbread = False
-                    gingerbread_hand_idx = None
-                    gingerbread_pos = [random.uniform(220, 1020), ground_y - 15]
                 active_treat = None
                 is_eating = True
                 heart_anim_start = now
@@ -735,24 +692,28 @@ def main():
             for v in ventilators:
                 v.draw(frame)
 
+        # Банка та витягнутий смаколик (у Xmas-режимі замість рибки — пряничок того ж масштабу)
+        can_sprite_name = can_state if can_state == "CAN_CLOSED" else "CAN_OPEN"
+        can_img = food_sprites.get_frame(can_sprite_name, target_width=250)
+        frame = overlay_image(frame, can_img, bx1, by1)
+
+        def get_treat_sprite(target_w=300):
             if is_xmas_mode:
-                gb_img = resize_sprite(gingerbread_sprite, 58)
-                gb_w, gb_h = gb_img.shape[1], gb_img.shape[0]
-                frame = overlay_image(frame, gb_img, int(gingerbread_pos[0] - gb_w // 2), int(gingerbread_pos[1] - gb_h // 2))
-            else:
-                can_sprite_name = can_state if can_state == "CAN_CLOSED" else "CAN_OPEN"
-                can_img = food_sprites.get_frame(can_sprite_name, target_width=250)
-                frame = overlay_image(frame, can_img, bx1, by1)
+                spr = resize_sprite(gingerbread_sprite, int(target_w * 0.55))
+                if drag_direction == "FISH_DRAG_LEFT" or active_treat and active_treat.get("facing") == "FISH_DRAG_LEFT":
+                    spr = cv2.flip(spr, 1)
+                return spr
+            return food_sprites.get_frame(drag_direction, target_width=target_w)
 
-                if holding_treat and treat_pos:
-                    fish_img = food_sprites.get_frame(drag_direction, target_width=300)
-                    fw, fh = fish_img.shape[1], fish_img.shape[0]
-                    frame = overlay_image(frame, fish_img, treat_pos[0] - fw//2, treat_pos[1] - fh//2)
+        if holding_treat and treat_pos:
+            treat_img = get_treat_sprite(target_width=300)
+            fw, fh = treat_img.shape[1], treat_img.shape[0]
+            frame = overlay_image(frame, treat_img, treat_pos[0] - fw//2, treat_pos[1] - fh//2)
 
-                if active_treat:
-                    placed_fish_img = food_sprites.get_frame(active_treat["facing"], target_width=300)
-                    fw, fh = placed_fish_img.shape[1], placed_fish_img.shape[0]
-                    frame = overlay_image(frame, placed_fish_img, int(active_treat["x"]) - fw//2, int(active_treat["y"]) - fh//2)
+        if active_treat:
+            placed_img = get_treat_sprite(target_width=300)
+            fw, fh = placed_img.shape[1], placed_img.shape[0]
+            frame = overlay_image(frame, placed_img, int(active_treat["x"]) - fw//2, int(active_treat["y"]) - fh//2)
 
         if is_grabbed:
             current_sprite = "GRABBED"
@@ -777,7 +738,8 @@ def main():
         else:
             current_sprite = "IDLE_DOT"
 
-        cat_img = cat_sprites.get_frame(current_sprite, target_width=160)
+        active_cat_mgr = cat_sprites_xmas if is_xmas_mode else cat_sprites_normal
+        cat_img = active_cat_mgr.get_frame(current_sprite, target_width=160)
 
         if facing_right:
             cat_img = cv2.flip(cat_img, 1)
@@ -812,7 +774,7 @@ def main():
             cv2.rectangle(frame, (15, 15), (w - 15, h - 15), curr_filter["border"], 5)
             cv2.putText(frame, f"FILTER [{filter_idx + 1}/{len(FILTERS)}]: {curr_filter['name'].upper()}", (35, 108 if is_xmas_mode else 50),
                         cv2.FONT_HERSHEY_SIMPLEX, 0.7, curr_filter["border"], 2, cv2.LINE_AA)
-            cv2.putText(frame, "Trigger: Hold 2 OK Signs for 2s OR Press 'P' | Filters: 1-8 | Ctrl+P: BTS Photo", (35, h - 35),
+            cv2.putText(frame, "Trigger: Hold 2 OK Signs for 2s OR Press 'P' | Filters: 1-8 | Ctrl+P: Screen Snap", (35, h - 35),
                         cv2.FONT_HERSHEY_SIMPLEX, 0.58, (255, 255, 255), 1, cv2.LINE_AA)
 
             if portal_pts is not None:
@@ -877,8 +839,8 @@ def main():
             chosen = (key - ord('1')) % len(FILTERS)
             filter_idx = chosen
             print(f"[Filter] Selected #{chosen + 1}: {FILTERS[filter_idx]['name']}")
-        elif key == 16:
-            save_discrete_photo(clean_frame)
+        elif key == 16:  # Ctrl + P -> знімок того, що зараз на екрані
+            save_discrete_photo(frame)
         elif key in (ord('p'), ord('P')):
             if is_photo_booth_mode and not is_photo_session_active and now > preview_until:
                 is_photo_session_active = True
