@@ -128,7 +128,7 @@ def load_snowflake_frames(filename="snowflakes.png", cols=6, rows=6):
     return frames
 
 
-def load_hat_slices(filename="hats.png", parts=4):
+def load_hat_slices(filename="hats.png", parts=2):
     slices = []
     if os.path.exists(filename):
         sheet = cv2.imread(filename, cv2.IMREAD_UNCHANGED)
@@ -362,7 +362,7 @@ def main():
     cat_sprites_xmas = SpriteSheetManager("cat_sprite_XMAS.png", CAT_SPRITE_DICT, cols=6, rows=6)
     food_sprites = SpriteSheetManager("Cat_food.png", FOOD_SPRITE_DICT, cols=3, rows=3)
     snowflake_frames = load_snowflake_frames("snowflakes.png", cols=6, rows=6)
-    hat_slices = load_hat_slices("hats.png", parts=4)
+    hat_slices = load_hat_slices("hats.png", parts=2)
     gingerbread_sprite = load_rgba_sprite("gingerbread.png", fallback_size=(64, 64), fallback_color=(30, 110, 180, 255))
 
     snowflakes = [SnowflakeParticle(SCREEN_W, SCREEN_H, i) for i in range(35)]
@@ -477,16 +477,26 @@ def main():
                 if fw < 20 or fh < 20:
                     continue
 
-                hat_w = int(np.clip(fw * 1.15, 45, 340))
-                chosen_hat = hat_slices[i % len(hat_slices)]
+                hat_idx = i % len(hat_slices)
+                chosen_hat = hat_slices[hat_idx]
+
+                if hat_idx == 1:
+                    hat_scale = 1.15
+                    y_factor = 0.30
+                    y_extra_px = 18
+                else:
+                    hat_scale = 1.15
+                    y_factor = 0.45
+                    y_extra_px = 0
+
+                hat_w = int(np.clip(fw * hat_scale, 45, 340))
                 hat_img = resize_sprite(chosen_hat, hat_w)
                 hh, hw = hat_img.shape[:2]
 
                 face_center_x = fx + fw // 2
                 hat_x = face_center_x - hw // 2
-                hat_y = fy - int(hh * 0.75)
+                hat_y = fy - int(hh * y_factor) + y_extra_px
                 overlay_image(frame, hat_img, hat_x, hat_y)
-
         portal_pts = None
         if len(detected_hands) == 2:
             h1, h2 = sorted(detected_hands, key=lambda item: item["x"])
