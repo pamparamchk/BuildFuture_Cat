@@ -56,3 +56,13 @@ python main.py
 [strip]
 - **Single Snapshot** press 'Ctrl+P' to make a snap of the screen. they are saved in the same folder the strips are saved and called bts_*.png (behind the scenes)
 [photo]
+
+## Controls
+- **Quit** press 'Q' or 'ESC'
+- **Filters** press numbers from 1-9 to change between 8 filters(both 1 and 9 swithc to the no filter filter)
+- **Christmas mode** press 'C'
+- **Snapshot** press 'Ctrl+P'
+
+  
+## Contributing
+Contributions, bug reports, and new ideas are welcome!
