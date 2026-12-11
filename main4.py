@@ -485,8 +485,8 @@ def main():
                     y_factor = 0.30
                     y_extra_px = 18
                 else:
-                    hat_scale = 1.15
-                    y_factor = 0.45
+                    hat_scale = 1.3
+                    y_factor = 0.40
                     y_extra_px = 0
 
                 hat_w = int(np.clip(fw * hat_scale, 45, 340))
@@ -700,28 +700,52 @@ def main():
             if is_xmas_mode:
                 gb_w = max(24, int(target_width * 0.38))
                 gb_spr = resize_sprite(gingerbread_sprite, gb_w)
-                if drag_direction == "FISH_DRAG_LEFT" or (active_treat and active_treat.get("facing") == "FISH_DRAG_LEFT"):
-                    gb_spr = cv2.flip(gb_spr, 1)
+                gh, gw = gb_spr.shape[:2]
 
                 if hat_slices:
-                    hat_idx = 2 if len(hat_slices) >= 3 else 0
-                    hat_w = max(18, int(gb_w * 0.65))
-                    hat_spr = resize_sprite(hat_slices[hat_idx], hat_w)
-                    gh, gw = gb_spr.shape[:2]
+                    hat_idx = 1 if len(hat_slices) >= 2 else 0
+                    hat_src = hat_slices[hat_idx].copy()
+
+                    # For the lower half (Santa hat + beard), stop before any lower beard block
+                    if hat_idx == 1 and hat_src.shape[0] > 10:
+                        alpha_mask = (hat_src[:, :, 3] > 20).astype(np.uint8)
+                        row_has_pixels = np.any(alpha_mask > 0, axis=1)
+                        # Find the first empty gap after the hat starts so the beard below isn't included
+                        started = False
+                        cut_row = hat_src.shape[0]
+                        for r_idx, has_px in enumerate(row_has_pixels):
+                            if has_px:
+                                started = True
+                            elif started:
+                                cut_row = r_idx
+                                break
+                        hat_src = hat_src[:cut_row, :]
+                        ys, xs = np.where(hat_src[:, :, 3] > 20)
+                        if len(ys) > 0 and len(xs) > 0:
+                            hat_src = hat_src[
+                                max(0, ys.min() - 1) : min(hat_src.shape[0], ys.max() + 2),
+                                max(0, xs.min() - 1) : min(hat_src.shape[1], xs.max() + 2),
+                            ]
+
+                    hat_w = max(18, int(gb_w * 0.72))
+                    hat_spr = resize_sprite(hat_src, hat_w)
                     hh, hw = hat_spr.shape[:2]
-                    canvas_h = gh + hh
-                    canvas_w = max(gw, hw)
+
+                    top_pad = hh + 6
+                    canvas_h = top_pad + gh
+                    canvas_w = max(gw, hw) + 12
                     combined = np.zeros((canvas_h, canvas_w, 4), dtype=np.uint8)
+
                     gb_x = (canvas_w - gw) // 2
-                    gb_y = hh
+                    gb_y = top_pad
                     overlay_image(combined, gb_spr, gb_x, gb_y)
+
                     hat_x = gb_x + (gw - hw) // 2
-                    hat_y = max(0, gb_y - int(hh * 0.78))
+                    hat_y = gb_y - hh + max(2, int(hh * 0.22))
                     overlay_image(combined, hat_spr, hat_x, hat_y)
                     return combined
                 return gb_spr
             return food_sprites.get_frame(drag_direction, target_width=target_width)
-
         if holding_treat and treat_pos:
             treat_img = get_treat_sprite(target_width=300)
             fw, fh = treat_img.shape[1], treat_img.shape[0]
