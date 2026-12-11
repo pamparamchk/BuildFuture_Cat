@@ -1,0 +1,4 @@
+REQUIREMENTS:
+opencv-python
+numpy
+mediapipe==0.10.21

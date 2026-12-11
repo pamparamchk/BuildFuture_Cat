@@ -6,6 +6,12 @@ import random
 import os
 import datetime
 
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+ASSETS_DIR = os.path.join(BASE_DIR, "assets")
+
+def asset_path(filename):
+    return os.path.join(ASSETS_DIR, filename)
+
 try:
     import mediapipe as mp
     mp_hands = mp.solutions.hands
