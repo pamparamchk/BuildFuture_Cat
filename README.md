@@ -1,5 +1,5 @@
 # BuildFuture_Cat
-An interractive OpenCv based cat game and photobooth
+An interractive OpenCv based cat game and photobooth created for [Build Future](https://buildfutureukraine.org/) by one of its students for the upcoming Christmas party.
 
 # Features
 - **Interactive cat** Hand animated(no ai) that walks, eats, sleeps(when idle for too long), can be picked up and moved around, can be fed with fish or gingerbread(Do not feed real cats gingerbread)
