@@ -12,4 +12,9 @@ An interractive OpenCv based cat game and photobooth
 for index in [1, 0]:
 ```
 - **Python libraries** Listed in `requirements.txt` (`opencv-python`, `numpy`, `mediapipe==0.10.21`)
-
+```bash
+pip install -r requirements.txt
+```
+# Troubleshooting
+**Placeholders appear instead of pixel sprites** confirm assets/ is in the same directory as main,py and contains all sprites(insert sprite names later)
+**Webcam not found** make sure there isn't any other app using your camera and allow camera acces in your piracy settings.
