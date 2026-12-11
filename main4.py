@@ -346,7 +346,7 @@ def main():
     cap.set(cv2.CAP_PROP_FRAME_WIDTH, SCREEN_W)
     cap.set(cv2.CAP_PROP_FRAME_HEIGHT, SCREEN_H)
 
-    window_name = "Pilot Cat Interactive Booth"
+    window_name = "Build Future cat game"
     cv2.namedWindow(window_name, cv2.WINDOW_NORMAL)
     cv2.setWindowProperty(window_name, cv2.WND_PROP_FULLSCREEN, cv2.WINDOW_FULLSCREEN)
     is_fullscreen = True
@@ -481,7 +481,7 @@ def main():
                 chosen_hat = hat_slices[hat_idx]
 
                 if hat_idx == 1:
-                    hat_scale = 1.15
+                    hat_scale = 1.6
                     y_factor = 0.30
                     y_extra_px = 18
                 else:
@@ -706,11 +706,9 @@ def main():
                     hat_idx = 1 if len(hat_slices) >= 2 else 0
                     hat_src = hat_slices[hat_idx].copy()
 
-                    # For the lower half (Santa hat + beard), stop before any lower beard block
                     if hat_idx == 1 and hat_src.shape[0] > 10:
                         alpha_mask = (hat_src[:, :, 3] > 20).astype(np.uint8)
                         row_has_pixels = np.any(alpha_mask > 0, axis=1)
-                        # Find the first empty gap after the hat starts so the beard below isn't included
                         started = False
                         cut_row = hat_src.shape[0]
                         for r_idx, has_px in enumerate(row_has_pixels):
